@@ -20,9 +20,15 @@ PRC_CATALOG = {
     ("4", "coquimbo"): os.path.join(BASE_DIR, "coquimbo"),
     ("región de coquimbo", "coquimbo"): os.path.join(BASE_DIR, "coquimbo"),
     ("region de coquimbo", "coquimbo"): os.path.join(BASE_DIR, "coquimbo"),
+    ("los lagos", "puerto varas"): os.path.join(BASE_DIR, "puerto_varas"),
+    ("x", "puerto varas"): os.path.join(BASE_DIR, "puerto_varas"),
+    ("10", "puerto varas"): os.path.join(BASE_DIR, "puerto_varas"),
+    ("región de los lagos", "puerto varas"): os.path.join(BASE_DIR, "puerto_varas"),
+    ("region de los lagos", "puerto varas"): os.path.join(BASE_DIR, "puerto_varas"),
 }
 
 _CACHE_PRC_DATA: Dict[str, Dict[str, Any]] = {}
+_CACHE_GIS_DATA: Dict[str, Dict[str, Any]] = {}
 
 
 def _normalize_name(name: str) -> str:
@@ -37,7 +43,7 @@ def _normalize_name(name: str) -> str:
     return name_clean
 
 
-def get_available_prc_communes() -> List[Dict[str, str]]:
+def get_available_prc_communes() -> List[Dict[str, Any]]:
     """Retorna la lista de comunas que cuentan con Plan Regulador cargado en IANA."""
     return [
         {
@@ -45,6 +51,12 @@ def get_available_prc_communes() -> List[Dict[str, str]]:
             "commune": "Coquimbo",
             "instrument": "Actualización Plan Regulador Comunal de Coquimbo",
             "zones_count": 38
+        },
+        {
+            "region": "Región de Los Lagos",
+            "commune": "Puerto Varas",
+            "instrument": "Actualización del Plan Regulador Comunal de Puerto Varas (2025)",
+            "zones_count": 21
         }
     ]
 
@@ -67,7 +79,8 @@ def get_prc_data(region: str, commune: str) -> Optional[Dict[str, Any]]:
     if not folder_path or not os.path.exists(folder_path):
         return None
         
-    json_path = os.path.join(folder_path, "ordenanza_coquimbo.json")
+    folder_slug = os.path.basename(folder_path)
+    json_path = os.path.join(folder_path, f"ordenanza_{folder_slug}.json")
     if not os.path.exists(json_path):
         for fname in os.listdir(folder_path):
             if fname.endswith(".json"):
@@ -84,11 +97,11 @@ def get_prc_data(region: str, commune: str) -> Optional[Dict[str, Any]]:
 
 
 def normalize_zone_code(zone_code: str) -> str:
-    """Normaliza un código de zona eliminando guiones o espacios extras (ej: 'ZU-3' -> 'ZU3')."""
+    """Normaliza un código de zona eliminando guiones o espacios extras (ej: 'ZU-3' -> 'ZU3', 'ZH-1' -> 'ZH1')."""
     if not zone_code:
         return ""
     code_clean = zone_code.upper().strip()
-    code_clean = re.sub(r'^(ZU|ZP|ZE|ZAV|ZR)-(\d+)', r'\1\2', code_clean)
+    code_clean = re.sub(r'^(ZU|ZT|ZH|ZP|ZE|ZAV|ZR)[\s-]+(\d+)', r'\1\2', code_clean)
     return code_clean
 
 
@@ -164,3 +177,120 @@ def extract_prc_context_for_prompt(
         f"Zonas principales: {', '.join(zones_list[:20])}...\n"
         "Identifica en el CIP o plano la zona específica del predio para verificar sus coeficientes y alturas máximas."
     )
+
+
+def get_prc_official_links(region: str, commune: str) -> List[Dict[str, str]]:
+    """Retorna la lista de enlaces oficiales municipales configurados para el PRC de la comuna."""
+    prc_data = get_prc_data(region, commune)
+    if not prc_data:
+        return []
+    links = prc_data.get("official_links")
+    return links if isinstance(links, list) else []
+
+
+def _resolve_prc_folder(region: str, commune: str) -> Optional[str]:
+    norm_com = _normalize_name(commune)
+    for (_r_key, c_key), path in PRC_CATALOG.items():
+        if _normalize_name(c_key) == norm_com and os.path.exists(path):
+            return path
+    return None
+
+
+def _point_in_ring(lon: float, lat: float, ring: List[List[float]]) -> bool:
+    """Ray-casting estándar para determinar si (lon, lat) está dentro de un anillo poligonal."""
+    inside = False
+    n = len(ring)
+    if n < 3:
+        return False
+    j = n - 1
+    for i in range(n):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-15) + xi):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _point_in_polygon_feature(lon: float, lat: float, feature: Dict[str, Any]) -> bool:
+    bbox = feature.get("bbox")
+    if bbox and len(bbox) == 4:
+        if lon < bbox[0] or lon > bbox[2] or lat < bbox[1] or lat > bbox[3]:
+            return False
+    outer = feature.get("outer") or []
+    if not _point_in_ring(lon, lat, outer):
+        return False
+    for hole in feature.get("holes") or []:
+        if _point_in_ring(lon, lat, hole):
+            return False
+    return True
+
+
+def locate_point_in_prc(
+    region: str,
+    commune: str,
+    latitude: Optional[float],
+    longitude: Optional[float],
+) -> Optional[Dict[str, Any]]:
+    """
+    Identifica de forma referencial la zona PRC, áreas de riesgo, humedales urbanos y
+    fajas no edificables a partir de coordenadas (lat, lon) usando `zonas_gis.json`.
+    """
+    if latitude is None or longitude is None:
+        return None
+    try:
+        lat = float(latitude)
+        lon = float(longitude)
+    except (TypeError, ValueError):
+        return None
+
+    folder_path = _resolve_prc_folder(region, commune)
+    if not folder_path:
+        return None
+
+    gis_path = os.path.join(folder_path, "zonas_gis.json")
+    if not os.path.exists(gis_path):
+        return None
+
+    if gis_path not in _CACHE_GIS_DATA:
+        with open(gis_path, "r", encoding="utf-8") as handle:
+            _CACHE_GIS_DATA[gis_path] = json.load(handle)
+
+    gis_data = _CACHE_GIS_DATA[gis_path]
+
+    matched_zone: Optional[str] = None
+    for feat in gis_data.get("zones", []):
+        if _point_in_polygon_feature(lon, lat, feat):
+            matched_zone = feat.get("code")
+            break
+
+    matched_risks: List[str] = []
+    for feat in gis_data.get("risks", []):
+        if _point_in_polygon_feature(lon, lat, feat):
+            label = feat.get("label") or feat.get("type")
+            if label and label not in matched_risks:
+                matched_risks.append(label)
+
+    matched_wetlands: List[str] = []
+    for feat in gis_data.get("wetlands", []):
+        if _point_in_polygon_feature(lon, lat, feat):
+            label = f"{feat.get('code')}: {feat.get('name')}" if feat.get("code") else feat.get("name")
+            if label and label not in matched_wetlands:
+                matched_wetlands.append(label)
+
+    matched_non_buildable: List[str] = []
+    for feat in gis_data.get("non_buildable", []):
+        if _point_in_polygon_feature(lon, lat, feat):
+            label = feat.get("name") or feat.get("type")
+            if label and label not in matched_non_buildable:
+                matched_non_buildable.append(label)
+
+    return {
+        "zone_code": matched_zone,
+        "risks": matched_risks,
+        "wetlands": matched_wetlands,
+        "non_buildable": matched_non_buildable,
+        "source": gis_data.get("source", "GIS Referencial PRC"),
+        "note": gis_data.get("note", "Información referencial GIS; el CIP prevalece legalmente."),
+        "is_referential": True,
+    }

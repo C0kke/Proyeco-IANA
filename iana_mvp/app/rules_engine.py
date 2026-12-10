@@ -128,6 +128,25 @@ def _parse_float(val: Any) -> Optional[float]:
     return None
 
 
+def _is_rural_zone(zone_code: str) -> bool:
+    """Detecta si el predio se declara en área rural o fuera del límite urbano (Art. 55 LGUC)."""
+    if not zone_code:
+        return False
+    norm = re.sub(r"\s+", " ", str(zone_code).strip().lower())
+    rural_markers = (
+        "rural",
+        "fuera de limite urbano",
+        "fuera del limite urbano",
+        "fuera de límite urbano",
+        "fuera del límite urbano",
+        "extension rural",
+        "extensión rural",
+        "art. 55",
+        "art 55",
+    )
+    return any(marker in norm for marker in rural_markers)
+
+
 def evaluate_prc_numeric_rules(
     project_metadata: Dict[str, Any],
     region: str,
@@ -157,6 +176,20 @@ def evaluate_prc_numeric_rules(
                 "confidence": 0.90,
                 "evidence": [],
                 "notes": f"La comuna de {commune.title()} posee Plan Regulador Comunal. Sube el Certificado de Informaciones Previas (CIP) para identificar la zona exacta y verificar coeficientes.",
+            }
+        ]
+
+    if _is_rural_zone(zone_code):
+        return [
+            {
+                "id": "PRC_RURAL_NOT_APPLICABLE",
+                "title": "Predio en Área Rural — PRC Urbano no aplicable",
+                "norm_ref": f"PRC {commune.title()} / Art. 55 LGUC",
+                "severity": "low",
+                "status": "NOT_APPLICABLE",
+                "confidence": 0.95,
+                "evidence": [{"param": "zona_prc", "valor": zone_code}],
+                "notes": f"El predio se emplaza en '{zone_code}' (fuera del Límite Urbano del PRC de {commune.title()}). No aplican coeficientes del PRC; se rige por el Art. 55 de la LGUC y la OGUC.",
             }
         ]
         

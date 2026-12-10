@@ -63,6 +63,7 @@ def _create_structured_completion(response_model: Any, messages: List[Dict[str, 
                 model=model_name,
                 response_model=response_model,
                 messages=messages,
+                max_retries=1,
             )
         except Exception as exc:
             last_exc = exc
@@ -78,6 +79,45 @@ def _create_structured_completion(response_model: Any, messages: List[Dict[str, 
     if last_exc:
         raise last_exc
     raise RuntimeError("No hay modelos Gemini configurados.")
+
+
+def _get_oguc_token_budget(default_budget: int = 18000) -> int:
+    """Presupuesto de tokens para inyección OGUC (optimizado para cuotas TPM de Gemini)."""
+    raw = os.getenv("GEMINI_OGUC_TOKEN_BUDGET", str(default_budget)).strip()
+    try:
+        val = int(raw)
+        return max(4000, min(val, 60000))
+    except ValueError:
+        return default_budget
+
+
+def _is_rural_project_context(
+    zone_code: Optional[str] = None,
+    text: str = "",
+    metadata: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Detecta si el predio corresponde a Área Rural / fuera del Límite Urbano."""
+    from app.rules_engine import _is_rural_zone
+
+    if zone_code and _is_rural_zone(zone_code):
+        return True
+    if metadata:
+        for key in ("zona_prc", "zona", "zona_regulador", "emplazamiento", "area"):
+            if _is_rural_zone(str(metadata.get(key) or "")):
+                return True
+    low = (text or "").lower()
+    return any(
+        marker in low
+        for marker in (
+            "zona rural",
+            "área rural",
+            "area rural",
+            "fuera del límite urbano",
+            "fuera del limite urbano",
+            "fuera de límite urbano",
+            "fuera de limite urbano",
+        )
+    )
 
 try:
     genai_client = genai.Client(api_key=api_key) if api_key else genai.Client()
@@ -125,6 +165,16 @@ class ProjectEvaluation(BaseModel):
     recommended_dom_form_id: Optional[str] = Field(
         default="form_2",
         description="Identificador del formulario de ingreso a la DOM (Dirección de Obras Municipales) recomendado: 'form_1' (Obras Menores), 'form_2' (Obras de Edificación / Obra Nueva), 'form_3' (Obras de Urbanización / Loteos), 'form_4' (Subdivisiones y Fusión Predial), o 'form_5' (Otras Obras / Demoliciones)."
+    )
+
+
+class UnifiedDocumentConsolidation(BaseModel):
+    """Resultado unificado en una sola llamada a Gemini: análisis del archivo nuevo + consolidación del proyecto."""
+    document_analysis: DocumentSpecificAnalysis = Field(
+        description="Análisis técnico específico del documento recién subido."
+    )
+    consolidated_evaluation: ConsolidatedProjectEvaluation = Field(
+        description="Evaluación consolidada actualizada de todo el expediente del proyecto."
     )
 
 class RuleCheck(BaseModel):
@@ -186,6 +236,16 @@ class ConsolidatedProjectEvaluation(BaseModel):
     recommended_dom_form_id: Optional[str] = Field(
         default="form_2",
         description="Identificador del formulario de ingreso a la DOM (Dirección de Obras Municipales) recomendado: 'form_1' (Obras Menores), 'form_2' (Obras de Edificación / Obra Nueva), 'form_3' (Obras de Urbanización / Loteos), 'form_4' (Subdivisiones y Fusión Predial), o 'form_5' (Otras Obras / Demoliciones)."
+    )
+
+
+class UnifiedDocumentConsolidation(BaseModel):
+    """Resultado unificado en una sola llamada a Gemini: análisis del archivo nuevo + consolidación del proyecto."""
+    document_analysis: DocumentSpecificAnalysis = Field(
+        description="Análisis técnico específico del documento recién subido."
+    )
+    consolidated_evaluation: ConsolidatedProjectEvaluation = Field(
+        description="Evaluación consolidada actualizada de todo el expediente del proyecto."
     )
 
 def retrieve_relevant_oguc_content(plan_text: str, oguc_text: str, max_tokens_budget: int = 40000) -> str:
@@ -433,16 +493,24 @@ def consolidate_project_context(
     zone_code = new_doc_meta_dict.get("zona_prc") or meta.get("zona_prc") or meta.get("zona") or meta.get("zona_regulador")
     
     if commune:
-        try:
-            from knowledge.prc.registry import extract_prc_context_for_prompt
-            prc_context = extract_prc_context_for_prompt(region=region, commune=commune, zone_code=zone_code)
-            if prc_context:
-                prompt += (
-                    "--- ORDENANZA LOCAL (PLAN REGULADOR COMUNAL) ---\n"
-                    f"{prc_context}\n\n"
-                )
-        except Exception as prc_err:
-            print(f"Advertencia consolidando PRC para {commune}: {prc_err}")
+        if _is_rural_project_context(zone_code=zone_code, text=existing_context + "\n" + new_doc_analysis.document_summary, metadata={**meta, **new_doc_meta_dict}):
+            prompt += (
+                "--- JURISDICCIÓN TERRITORIAL (ÁREA RURAL — ART. 55 LGUC) ---\n"
+                f"El predio en {commune} se emplaza en Área Rural (fuera del Límite Urbano). "
+                "El Plan Regulador Comunal (PRC) urbano NO aplica y tiene impacto neutro (0.0%: ni suma ni resta puntaje). "
+                "Evalúa la viabilidad exclusivamente según el Art. 55 de la LGUC, la OGUC y las exigencias específicas del CIP.\n\n"
+            )
+        else:
+            try:
+                from knowledge.prc.registry import extract_prc_context_for_prompt
+                prc_context = extract_prc_context_for_prompt(region=region, commune=commune, zone_code=zone_code)
+                if prc_context:
+                    prompt += (
+                        "--- ORDENANZA LOCAL (PLAN REGULADOR COMUNAL) ---\n"
+                        f"{prc_context}\n\n"
+                    )
+            except Exception as prc_err:
+                print(f"Advertencia consolidando PRC para {commune}: {prc_err}")
 
     prompt += (
         "--- CONTEXTO ACUMULADO PREVIO ---\n"
@@ -454,9 +522,11 @@ def consolidate_project_context(
         f"Infracciones reportadas por el nuevo archivo: {new_doc_infractions_str}\n"
         f"Metadatos extraídos de este archivo: {json.dumps(new_doc_meta_dict, ensure_ascii=False)}\n\n"
         "--- INSTRUCCIONES ---\n"
-        "1. **Actualiza el Contexto Acumulado:** Redacta un texto fluido que integre los nuevos detalles (ej: si el nuevo documento es un plano de cortes y antes solo teníamos la ETT).\n"
+        "1. **Actualiza el Contexto Acumulado:** Redacta un resumen ejecutivo claro y conciso que integre los nuevos detalles del expediente. Incluye obligatoriamente un desglose muy resumido y objetivo con:\n"
+        "   - **Factores que suman (+):** qué elementos o requisitos concretos ya fueron validados/subsanados (con cifra o lámina si existe).\n"
+        "   - **Factores que restan (-):** qué incumplimientos, documentos faltantes o exigencias del CIP/OGUC/PRC están reduciendo el porcentaje de aprobación y por qué.\n"
         "2. **Resuelve Infracciones Previas:** Analiza si los nuevos datos o el nuevo plano justifican/sanan alguna alerta anterior. Si es así, elimínala de las infracciones consolidadas.\n"
-        "3. **Agrega Nuevas Infracciones:** Si el nuevo documento contiene nuevas fallas normativas que no estaban documentadas (sea a la OGUC o a la Ordenanza Local comunal), agrégalas a la lista.\n"
+        "3. **Agrega Nuevas Infracciones:** Si el nuevo documento contiene nuevas fallas normativas que no estaban documentadas (sea a la OGUC o a la Ordenanza Local comunal), agrégalas a la lista. **Regla de jurisdicción rural:** Si el CIP o los documentos indican que el predio está en **Zona Rural / Área Rural** (fuera del Límite Urbano), el Plan Regulador Comunal (PRC) urbano **NO aplica** (rige el Art. 55 de la LGUC y la OGUC): NO penalices la viabilidad ni generes infracción por no pertenecer a una zona urbana del PRC.\n"
         "4. **Combina Metadatos:** Unifica los metadatos anteriores con los del nuevo archivo (incluyendo 'zona_prc' si fue identificada).\n"
         "5. **Estima la Viabilidad y Justifica:** Recalcula el porcentaje de éxito (0.0 a 100.0) de aprobación final municipal. Si is_valid_project_documentation es False, la viabilidad debe ser 0.0. "
         "Cualquier penalización que deje la viabilidad por debajo del 95% debe estar estrictamente justificada por infracciones en la lista. Si penalizas la viabilidad porque el proyecto aún está incompleto (ej. solo se ha subido el CIP pero faltan los planos de arquitectura o elevaciones indispensables), debes añadir obligatoriamente alertas correspondientes a la lista de infracciones (ej: rule_id='Expediente Incompleto', description='Falta cargar el plano de arquitectura para verificar coeficiente de constructibilidad y alturas', severity='MEDIA' o 'BAJA'). Si el expediente está completo y no hay infracciones detectadas, la viabilidad debe ser del 100%.\n"
@@ -487,6 +557,7 @@ def consolidate_project_context(
                     "FAIL": "NO CUMPLE",
                     "WARNING": "ALERTA",
                     "UNVERIFIABLE": "NO VERIFICABLE",
+                    "NOT_APPLICABLE": "NO APLICA",
                 }
                 ev_str = str(f.get("evidence", ""))
                 rule_chk = RuleCheck(
@@ -505,6 +576,172 @@ def consolidate_project_context(
             print(f"Advertencia al adjuntar reglas deterministas PRC: {prc_err}")
 
     return response
+
+
+def evaluate_and_consolidate_document(
+    doc_text: str,
+    doc_type: str,
+    oguc_text: str,
+    project_metadata: Dict[str, Any],
+    existing_context: str,
+    existing_infractions: List[Dict[str, Any]],
+    observaciones: str = "",
+    pdf_path: Optional[str] = None,
+    zone_code: Optional[str] = None,
+) -> UnifiedDocumentConsolidation:
+    """
+    Flujo optimizado de 1 sola llamada a Gemini (ahorra ~50% de cuota RPD/TPM y latencia):
+    analiza el documento recién cargado y consolida el contexto global del proyecto en
+    una única respuesta estructurada.
+    """
+    if not client:
+        raise ValueError("El cliente de Gemini/Instructor no está inicializado.")
+
+    region = project_metadata.get("region", "")
+    commune = project_metadata.get("commune", "")
+    meta = project_metadata.get("extracted_metadata") if isinstance(project_metadata.get("extracted_metadata"), dict) else {}
+    resolved_zone = zone_code or meta.get("zona_prc") or meta.get("zona") or meta.get("zona_regulador")
+    is_rural = _is_rural_project_context(
+        zone_code=resolved_zone,
+        text=f"{existing_context}\n{doc_text[:8000]}",
+        metadata=meta,
+    )
+
+    oguc_budget = _get_oguc_token_budget(18000)
+    relevant_oguc = retrieve_relevant_oguc_content(doc_text, oguc_text, max_tokens_budget=oguc_budget)
+    existing_infractions_str = json.dumps(existing_infractions, ensure_ascii=False, indent=2)
+
+    prompt_text = (
+        "Actúa como un Director de Obras Municipales (DOM) y revisor normativo experto en Chile (LGUC, OGUC y PRC).\n"
+        "En esta única respuesta debes realizar DOS tareas coordinadas:\n"
+        "A) `document_analysis`: analizar el documento recién subido.\n"
+        "B) `consolidated_evaluation`: consolidar el estado global actualizado del expediente completo.\n\n"
+        "--- METADATOS DEL PROYECTO ---\n"
+        f"Nombre: {project_metadata.get('name')} | Tipo: {project_metadata.get('project_type')}\n"
+        f"Ubicación: Comuna de {commune}, Región {region}\n"
+        f"Ficha catastral: Rol {project_metadata.get('terrain_rol')}, Manzana {project_metadata.get('block')}, Lote {project_metadata.get('lot')}\n"
+        f"Tipo de documento nuevo: '{doc_type}'\n\n"
+    )
+    if observaciones:
+        prompt_text += f"--- OBSERVACIONES DEL PROYECTISTA ---\n{observaciones}\n\n"
+
+    prompt_text += f"--- LEY OFICIAL (ARTÍCULOS RELEVANTES OGUC CHILE) ---\n{relevant_oguc}\n\n"
+
+    if commune:
+        if is_rural:
+            prompt_text += (
+                "--- JURISDICCIÓN TERRITORIAL (ÁREA RURAL — ART. 55 LGUC) ---\n"
+                f"El predio en {commune} está en Área Rural (fuera del Límite Urbano). "
+                "El PRC urbano NO aplica y tiene impacto neutro (0.0%: ni suma ni resta puntaje). "
+                "Evalúa la viabilidad de forma justa e independiente bajo Art. 55 LGUC, OGUC y exigencias del CIP.\n\n"
+            )
+        else:
+            try:
+                from knowledge.prc.registry import extract_prc_context_for_prompt
+                prc_context = extract_prc_context_for_prompt(region=region, commune=commune, zone_code=resolved_zone)
+                if prc_context:
+                    prompt_text += f"--- ORDENANZA LOCAL (PLAN REGULADOR COMUNAL) ---\n{prc_context}\n\n"
+            except Exception as prc_err:
+                print(f"Advertencia cargando PRC para {commune}: {prc_err}")
+
+    prompt_text += (
+        "--- CONTEXTO ACUMULADO PREVIO DEL PROYECTO ---\n"
+        f"{existing_context}\n\n"
+        "--- INFRACCIONES/ALERTAS PENDIENTES PREVIAS ---\n"
+        f"{existing_infractions_str}\n\n"
+        "--- CONTENIDO DEL NUEVO DOCUMENTO ---\n"
+        f"{doc_text}\n\n"
+        "--- REGLAS DE EVALUACIÓN ---\n"
+        "1. Evalúa la viabilidad normativa real (0.0 a 100.0) de forma justa tanto en Límite Urbano (OGUC + PRC) como en Zona Rural (Art. 55 LGUC + OGUC): estar en zona urbana o rural NO suma ni resta puntaje por sí mismo.\n"
+        "2. En `consolidated_evaluation.consolidated_context`, entrega un resumen ejecutivo breve con un desglose objetivo explícito:\n"
+        "   - **Factores que suman (+):** elementos concretos validados/subsanados (con cota o lámina).\n"
+        "   - **Factores que restan (-):** incumplimientos o exigencias pendientes del CIP/OGUC/PRC que reducen el porcentaje.\n"
+        "3. Resuelve infracciones previas si el nuevo documento las subsana, agrega las nuevas si existen y unifica metadatos (incluyendo 'zona_prc').\n"
+        "4. Registra en `inspected_rules` las verificaciones reales (CUMPLE, NO CUMPLE, ALERTA, NO APLICA) con evidencia exacta.\n"
+        "5. Asigna `recommended_dom_form_id` ('form_1'..'form_5') y valida `is_valid_architectural_doc` / `is_valid_project_documentation`.\n"
+    )
+
+    content_list: List[Any] = [prompt_text]
+    if pdf_path and os.path.exists(pdf_path) and doc_type in ["site_plan", "sections", "elevations", "cuts"]:
+        try:
+            import fitz
+            import base64
+            from instructor.processing.multimodal import Image as InstructorImage
+
+            doc = fitz.open(pdf_path)
+            max_pages = min(len(doc), 2)
+            images_added = 0
+            for page_num in range(max_pages):
+                page = doc.load_page(page_num)
+                pix = page.get_pixmap(dpi=100)
+                img_data = pix.tobytes("png")
+                b64_str = base64.b64encode(img_data).decode("utf-8")
+                content_list.append(InstructorImage.from_base64(f"data:image/png;base64,{b64_str}"))
+                images_added += 1
+            doc.close()
+
+            if images_added > 0:
+                prompt_text += (
+                    "\n--- ENTRADA MULTIMODAL ---\n"
+                    "Se adjuntan las láminas del plano como imágenes. Inspecciona cotas, alturas, distanciamientos y rasantes."
+                )
+                content_list[0] = prompt_text
+        except Exception as img_err:
+            print(f"Advertencia al renderizar imágenes del PDF para la IA: {img_err}")
+
+    try:
+        unified: UnifiedDocumentConsolidation = _create_structured_completion(
+            response_model=UnifiedDocumentConsolidation,
+            messages=[{"role": "user", "content": content_list}],
+        )
+    except Exception as api_err:
+        print(f"Advertencia: Falló el análisis multimodal unificado ({api_err}). Reintentando solo con texto...")
+        unified = _create_structured_completion(
+            response_model=UnifiedDocumentConsolidation,
+            messages=[{"role": "user", "content": prompt_text}],
+        )
+
+    if commune:
+        try:
+            from app.rules_engine import evaluate_prc_numeric_rules
+            merged_meta = {**meta, **{item.key: item.value for item in unified.consolidated_evaluation.extracted_metadata}}
+            final_zone = merged_meta.get("zona_prc") or merged_meta.get("zona") or resolved_zone
+            if is_rural and not final_zone:
+                final_zone = "Zona Rural"
+            prc_findings = evaluate_prc_numeric_rules(
+                project_metadata=merged_meta,
+                region=region,
+                commune=commune,
+                zone_code=final_zone,
+            )
+            status_map = {
+                "PASS": "CUMPLE",  # nosec B105 - Etiqueta de estado normativo, no es una contraseña
+                "FAIL": "NO CUMPLE",
+                "WARNING": "ALERTA",
+                "UNVERIFIABLE": "NO VERIFICABLE",
+                "NOT_APPLICABLE": "NO APLICA",
+            }
+            for f in prc_findings:
+                ev_str = str(f.get("evidence", ""))
+                rule_chk = RuleCheck(
+                    rule_id=f.get("norm_ref", "PRC Local"),
+                    category="Zonificación y Alturas",
+                    element_inspected=f.get("title", "Parámetro PRC"),
+                    evidence_found=ev_str if ev_str != "[]" else f.get("notes", ""),
+                    document_source="Cálculo Paramétrico PRC",
+                    status=status_map.get(f.get("status"), "ALERTA"),
+                    detection_method="Motor Determinista PRC",
+                    technical_rationale=f.get("notes", ""),
+                )
+                if not any(
+                    r.rule_id == rule_chk.rule_id and r.element_inspected == rule_chk.element_inspected
+                    for r in unified.consolidated_evaluation.inspected_rules
+                ):
+                    unified.consolidated_evaluation.inspected_rules.insert(0, rule_chk)
+        except Exception as prc_err:
+            print(f"Advertencia al adjuntar reglas deterministas PRC en flujo unificado: {prc_err}")
+
+    return unified
 
 def rebuild_project_context(project_id: str, jwt_token: str, oguc_text: str) -> Dict[str, Any]:
     import logging
@@ -537,49 +774,67 @@ def rebuild_project_context(project_id: str, jwt_token: str, oguc_text: str) -> 
         consolidated_context = "Proyecto inicializado."
         consolidated_infractions = []
         current_meta = {}
-        
         last_success_probability = 100.0
-        
+
+        # Optimización de cuota API: consolidar todos los análisis almacenados en 1 sola llamada a Gemini
+        combined_summaries: List[str] = []
+        combined_infractions: List[Infraction] = []
+        combined_meta_map: Dict[str, str] = {}
+        all_valid = True
+        latest_obs = ""
+
         for doc in docs:
             analyses = doc.get("document_analyses", [])
             if not analyses:
                 continue
-                
+
             analysis_data = analyses[0]
             db_metadata = analysis_data.get("metadata") or {}
-            
-            meta_list = [
-                MetadataItem(key=k, value=str(v))
-                for k, v in db_metadata.items()
-                if k not in ["is_valid", "observations"]
-            ]
-            
-            doc_analysis = DocumentSpecificAnalysis(
-                document_summary=analysis_data.get("extracted_text_summary", ""),
-                is_valid_architectural_doc=db_metadata.get("is_valid", True),
-                infractions=[Infraction(**inf) for inf in (analysis_data.get("infractions") or [])],
-                extracted_metadata=meta_list
+            fname = doc.get("file_name") or doc.get("id", "Documento")
+            dtype = doc.get("document_type", "documento")
+            summary = analysis_data.get("extracted_text_summary", "")
+            if summary:
+                combined_summaries.append(f"[{dtype} — {fname}]: {summary}")
+
+            if not db_metadata.get("is_valid", True):
+                all_valid = False
+
+            for inf in (analysis_data.get("infractions") or []):
+                combined_infractions.append(Infraction(**inf))
+
+            for k, v in db_metadata.items():
+                if k not in ["is_valid", "observations"]:
+                    combined_meta_map[k] = str(v)
+
+            obs = db_metadata.get("observations", "")
+            if obs:
+                latest_obs = obs
+
+        if combined_summaries or combined_infractions or combined_meta_map:
+            aggregated_doc = DocumentSpecificAnalysis(
+                document_summary="\n\n".join(combined_summaries) or "Expediente con documentos cargados.",
+                is_valid_architectural_doc=all_valid,
+                infractions=combined_infractions,
+                extracted_metadata=[MetadataItem(key=k, value=v) for k, v in combined_meta_map.items()],
             )
-            
+
             consolidated = consolidate_project_context(
                 project_metadata=project,
                 existing_context=consolidated_context,
-                existing_infractions=consolidated_infractions,
-                new_doc_analysis=doc_analysis,
-                oguc_text=oguc_text
+                existing_infractions=[],
+                new_doc_analysis=aggregated_doc,
+                oguc_text=oguc_text,
             )
-            
+
             consolidated_context = consolidated.consolidated_context
             consolidated_infractions = [inf.model_dump() for inf in consolidated.consolidated_infractions]
-            
             consolidated_meta_dict = {item.key: item.value for item in consolidated.extracted_metadata}
-            current_meta = {**current_meta, **consolidated_meta_dict}
+            current_meta = {**combined_meta_map, **consolidated_meta_dict}
             current_meta["is_valid"] = consolidated.is_valid_project_documentation
+            current_meta["inspected_rules"] = [r.model_dump() for r in consolidated.inspected_rules]
             last_success_probability = consolidated.success_probability
-            
-            obs = db_metadata.get("observations", "")
-            if obs:
-                current_meta["observations"] = obs
+            if latest_obs:
+                current_meta["observations"] = latest_obs
                 
         update_res = update_project_context_db(
             project_id=project_id,

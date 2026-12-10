@@ -1045,6 +1045,7 @@ def build_or_extract_inspected_rules(
                 "FAIL": "NO CUMPLE",
                 "WARNING": "ALERTA",
                 "UNVERIFIABLE": "NO VERIFICABLE",
+                "NOT_APPLICABLE": "NO APLICA",
             }
             for prc in prc_res:
                 st = s_map.get(prc.get("status"), "ALERTA")
@@ -1052,6 +1053,8 @@ def build_or_extract_inspected_rules(
                     imp_val, imp_str, imp_cls = 5.0, "+5.0%", "badge-impact-pos"
                 elif st == "NO CUMPLE":
                     imp_val, imp_str, imp_cls = -20.0, "-20.0%", "badge-impact-neg"
+                elif st == "NO APLICA":
+                    imp_val, imp_str, imp_cls = 0.0, "0.0%", "badge-impact-neu"
                 else:
                     imp_val, imp_str, imp_cls = -10.0, "-10.0%", "badge-impact-neg"
 
@@ -1165,6 +1168,10 @@ def render_html_report(filename: str, result: Dict[str, Any], project: Optional[
             st_class = "nocumple"
             st_icon = "✖"
             st_category = "NO CUMPLE"
+        elif status == "NO APLICA":
+            st_class = "alerta"
+            st_icon = "—"
+            st_category = "NO APLICA"
         else:
             st_class = "alerta"
             st_icon = "⚠"
