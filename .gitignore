@@ -36,3 +36,5 @@ temp_interactive_push.bat
 DATABASE_PROPOSAL.md
 AIMODEL_PROPOSAL.md
 node_modules
+pnpm-lock.yaml
+repomix-output.xml
