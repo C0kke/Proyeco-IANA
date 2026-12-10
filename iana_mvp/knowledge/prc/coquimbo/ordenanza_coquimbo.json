@@ -2,8 +2,40 @@
   "commune": "Coquimbo",
   "region": "Coquimbo",
   "region_roman": "IV",
-  "instrument_name": "Actualización Plan Regulador Comunal de Coquimbo",
-  "publication_date": "Octubre 2025",
+  "instrument_name": "Actualización Plan Regulador Comunal de Coquimbo (D.O. 24/12/2025)",
+  "publication_date": "24 de Diciembre de 2025 (vigencia 05/01/2026)",
+  "official_links": [
+    {
+      "title": "Ordenanza Local — Actualización PRC Coquimbo (D.O. 24.12.2025)",
+      "category": "Ordenanza y Decretos Vigentes",
+      "url": "https://www.municoquimbo.cl/images/estructura/2026/plan-regulador-24122025/03_Ordenanza_Local.pdf"
+    },
+    {
+      "title": "Decreto Exento N° 3155 (Promulga PRC Coquimbo)",
+      "category": "Ordenanza y Decretos Vigentes",
+      "url": "https://www.municoquimbo.cl/images/estructura/2026/plan-regulador-24122025/04_DEXEALC_2025_3155.pdf"
+    },
+    {
+      "title": "Decreto Exento N° 031 (09.01.2025 — Rectifica Decreto 3155)",
+      "category": "Ordenanza y Decretos Vigentes",
+      "url": "https://www.municoquimbo.cl/images/estructura/2026/plan-regulador-24122025/07_decreto-ex_031_09.01.2025_rectifica-decreto-3155.pdf"
+    },
+    {
+      "title": "DEXEALC N° 1850 (D.O. 30.10.2026 — Rectifica Decreto 3155)",
+      "category": "Ordenanza y Decretos Vigentes",
+      "url": "https://www.municoquimbo.cl/images/estructura/2026/plan-regulador-24122025/diciembre/DEXEALC-1850-15.10.26-D.O-30.10.26-RECTIFICA-dexealc-3155.pdf"
+    },
+    {
+      "title": "Decreto Exento N° 1872/2026 — Planos de Detalle (ZCH1 Barrio Inglés y ZU15-A)",
+      "category": "Planos de Detalle Vigentes",
+      "url": "https://www.municoquimbo.cl/images/estructura/2026/Octubre/prc/Dexealc-1872-16.10.26-promulga-Planos-de-Detalle.pdf"
+    },
+    {
+      "title": "Portal Oficial PRC Coquimbo — Planos de Zonificación (13 lám.), Riesgos (ARDU) y Detalle",
+      "category": "Planos Oficiales (Portal Municipal)",
+      "url": "https://www.municoquimbo.cl/index.php/plano-regulador-2019"
+    }
+  ],
   "zones": {
     "ZU3": {
       "code": "ZU3",

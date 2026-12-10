@@ -1,6 +1,6 @@
 # IANA — Inteligencia Artificial para la Normativa Arquitectónica en Chile
 
-**IANA (`v0.5.0`)** es una plataforma tecnológica avanzada diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
+**IANA (`v0.5.1`)** es una plataforma tecnológica avanzada diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
 
 ---
 
