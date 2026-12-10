@@ -423,7 +423,12 @@ def consolidate_project_context(
                 zone_code=zone_code
             )
             for f in prc_findings:
-                status_map = {"PASS": "CUMPLE", "FAIL": "NO CUMPLE", "WARNING": "ALERTA", "UNVERIFIABLE": "NO VERIFICABLE"}
+                status_map = {
+                    "PASS": "CUMPLE",  # nosec B105 - Etiqueta de estado normativo, no es una contraseña
+                    "FAIL": "NO CUMPLE",
+                    "WARNING": "ALERTA",
+                    "UNVERIFIABLE": "NO VERIFICABLE",
+                }
                 ev_str = str(f.get("evidence", ""))
                 rule_chk = RuleCheck(
                     rule_id=f.get("norm_ref", "PRC Local"),

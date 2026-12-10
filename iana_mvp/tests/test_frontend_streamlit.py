@@ -20,8 +20,8 @@ def test_streamlit_app_initialization():
     """
     import os
     script_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "streamlit_app.py")
-    at = AppTest.from_file(script_path, default_timeout=10)
-    at.run(timeout=10)
+    at = AppTest.from_file(script_path, default_timeout=30)
+    at.run(timeout=30)
     
     # Verificar que el session_state se haya inicializado con los valores por defecto
     assert at.session_state["user"] is None

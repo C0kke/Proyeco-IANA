@@ -17,8 +17,11 @@ if not is_safe and os.getenv("FORCE_TEST") != "1":
     sys.exit(1)
 
 # Test variables
-email = "test_user_unique@example.com"
-password = "testpassword123"
+email = os.getenv("TEST_USER_EMAIL", "test_user_unique@example.com")
+password = os.getenv("TEST_USER_PASSWORD")
+if not password:
+    print("ERROR: Define la variable de entorno TEST_USER_PASSWORD antes de ejecutar este script.")
+    sys.exit(1)
 name = "Test User"
 phone = "+56911111111"
 rut = "11.111.111-1"
