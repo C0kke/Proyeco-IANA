@@ -90,3 +90,206 @@ def test_evaluate_document_individually_multimodal_fallback_on_error(sample_pdf,
     
     assert res.document_summary == "Resumen obtenido tras reintento sólo de texto"
     assert mock_create.call_count == 2
+
+
+def test_retrieve_relevant_oguc_content_scoring_and_budget():
+    from app.ai_verifier import retrieve_relevant_oguc_content
+
+    oguc_sample = (
+        "Artículo 4.1.7. Accesibilidad universal para puertas y rampas de acceso.\n"
+        "Artículo 4.1.4. Ventilación natural en baños y recintos habitables.\n"
+        "Artículo 2.6.3. Distanciamientos y rasantes en predios urbanos.\n"
+        "Artículo 5.1.6. Permisos de edificación municipal.\n"
+        "Artículo 2.4.2. Estacionamientos en proyectos residenciales.\n"
+        "Artículo 4.3.1. Protección contra el fuego en muros perimetrales.\n"
+        "Artículo 6.1.1. Viviendas económicas y subsidios.\n"
+    )
+    selected = retrieve_relevant_oguc_content("puertas rampas accesibilidad", oguc_sample, max_tokens_budget=500)
+    assert "Artículo 4.1.7" in selected
+
+    # Budget muy pequeño fuerza truncamiento
+    tight = retrieve_relevant_oguc_content("puertas rampas", oguc_sample, max_tokens_budget=15)
+    assert len(tight) <= 80
+
+
+def test_evaluate_project_with_ai_success_and_no_client(mocker, monkeypatch):
+    from app import ai_verifier
+
+    mock_eval = ai_verifier.ProjectEvaluation(
+        project_name="Casa Norte",
+        success_probability=92.0,
+        infractions=[],
+        summary_notes="Cumple normativa.",
+    )
+    mock_create = mocker.patch("app.ai_verifier.client.chat.completions.create", return_value=mock_eval)
+
+    res = ai_verifier.evaluate_project_with_ai("Puerta 90cm", "Artículo 4.1.7. Puertas.", observaciones="Casa 1 piso")
+    assert res.project_name == "Casa Norte"
+    assert "Casa 1 piso" in mock_create.call_args[1]["messages"][0]["content"]
+
+    monkeypatch.setattr(ai_verifier, "client", None)
+    with pytest.raises(ValueError):
+        ai_verifier.evaluate_project_with_ai("Puerta", "OGUC")
+
+
+def test_evaluate_document_individually_with_prc_and_no_client(mocker, monkeypatch):
+    from app import ai_verifier
+
+    mock_response = ai_verifier.DocumentSpecificAnalysis(
+        document_summary="CIP Coquimbo",
+        is_valid_architectural_doc=True,
+        infractions=[],
+        extracted_metadata=[],
+    )
+    mock_create = mocker.patch("app.ai_verifier.client.chat.completions.create", return_value=mock_response)
+
+    res = ai_verifier.evaluate_document_individually(
+        doc_text="Zona ZU-1 Coquimbo",
+        doc_type="cip",
+        oguc_text="OGUC",
+        observaciones="Predio esquina",
+        region="Coquimbo",
+        commune="Coquimbo",
+        zone_code="ZU-1",
+    )
+    assert res.document_summary == "CIP Coquimbo"
+    prompt_sent = mock_create.call_args[1]["messages"][0]["content"][0]
+    assert "Predio esquina" in prompt_sent
+    assert "PLAN REGULADOR COMUNAL" in prompt_sent
+
+    monkeypatch.setattr(ai_verifier, "client", None)
+    with pytest.raises(ValueError):
+        ai_verifier.evaluate_document_individually("doc", "cip", "oguc")
+
+
+def test_consolidate_project_context_with_prc_and_no_client(mocker, monkeypatch):
+    from app import ai_verifier
+
+    new_doc = ai_verifier.DocumentSpecificAnalysis(
+        document_summary="Plano arquitectura",
+        is_valid_architectural_doc=True,
+        infractions=[],
+        extracted_metadata=[
+            ai_verifier.MetadataItem(key="zona_prc", value="ZU-1"),
+            ai_verifier.MetadataItem(key="superficie_terreno", value="500"),
+            ai_verifier.MetadataItem(key="superficie_construida", value="200"),
+            ai_verifier.MetadataItem(key="altura_maxima", value="7.0"),
+        ],
+    )
+    mock_consolidated = ai_verifier.ConsolidatedProjectEvaluation(
+        consolidated_context="Contexto actualizado",
+        is_valid_project_documentation=True,
+        success_probability=95.0,
+        consolidated_infractions=[],
+        inspected_rules=[],
+        extracted_metadata=[],
+        recommended_dom_form_id="form_2",
+    )
+    mocker.patch("app.ai_verifier.client.chat.completions.create", return_value=mock_consolidated)
+
+    res = ai_verifier.consolidate_project_context(
+        project_metadata={
+            "name": "Casa Coquimbo",
+            "project_type": "private_housing",
+            "region": "Coquimbo",
+            "commune": "Coquimbo",
+            "extracted_metadata": {"observations": "Nota proyectista"},
+        },
+        existing_context="Inicio",
+        existing_infractions=[],
+        new_doc_analysis=new_doc,
+        oguc_text="OGUC",
+    )
+    assert res.success_probability == 95.0
+    assert any(r.detection_method == "Motor Determinista PRC" for r in res.inspected_rules)
+
+    monkeypatch.setattr(ai_verifier, "client", None)
+    with pytest.raises(ValueError):
+        ai_verifier.consolidate_project_context({}, "", [], new_doc, "")
+
+
+def test_rebuild_project_context_all_branches(mocker):
+    from types import SimpleNamespace
+    from app import ai_verifier
+
+    mock_db = MagicMock()
+    mocker.patch("app.db.get_supabase_client", return_value=mock_db)
+    mock_update = mocker.patch("app.db.update_project_context_db", return_value={"success": True})
+
+    # 1. Proyecto inexistente
+    mock_db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.return_value = SimpleNamespace(data=[])
+    mock_db.table.return_value.select.return_value.eq.return_value.execute.return_value = SimpleNamespace(data=[])
+    res_missing = ai_verifier.rebuild_project_context("p_none", "tok", "oguc")
+    assert res_missing["success"] is False
+
+    # 2. Proyecto sin documentos -> reset
+    mock_db.table.return_value.select.return_value.eq.return_value.execute.return_value = SimpleNamespace(
+        data=[{"id": "p1", "name": "Proyecto 1"}]
+    )
+    res_reset = ai_verifier.rebuild_project_context("p1", "tok", "oguc")
+    assert res_reset["success"] is True
+    assert mock_update.called
+
+    # 3. Proyecto con documentos y análisis -> consolida y actualiza
+    mock_db.table.return_value.select.return_value.eq.return_value.order.return_value.execute.return_value = SimpleNamespace(
+        data=[
+            {"id": "d_empty", "document_analyses": []},
+            {
+                "id": "d1",
+                "document_analyses": [
+                    {
+                        "extracted_text_summary": "Resumen doc 1",
+                        "infractions": [],
+                        "metadata": {"rol_terreno": "10-2", "observations": "Obs 1", "is_valid": True},
+                    }
+                ],
+            },
+        ]
+    )
+    mock_cons = ai_verifier.ConsolidatedProjectEvaluation(
+        consolidated_context="Reconstruido",
+        is_valid_project_documentation=True,
+        success_probability=88.0,
+        consolidated_infractions=[],
+        inspected_rules=[],
+        extracted_metadata=[ai_verifier.MetadataItem(key="rol_terreno", value="10-2")],
+    )
+    mocker.patch("app.ai_verifier.consolidate_project_context", return_value=mock_cons)
+    res_ok = ai_verifier.rebuild_project_context("p1", "tok", "oguc")
+    assert res_ok["success"] is True
+
+    # 4. Excepción en DB
+    mock_db.table.return_value.select.side_effect = RuntimeError("DB failure")
+    res_err = ai_verifier.rebuild_project_context("p1", "tok", "oguc")
+    assert res_err["success"] is False
+
+
+def test_model_switch_and_fallback_on_high_demand(mocker, monkeypatch):
+    from app import ai_verifier
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODELS", "gemini-3.8-flash, gemini-2.5-flash-lite, gemini-3.5-flash-lite")
+
+    assert ai_verifier.get_model_chain() == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-2.5-flash-lite",
+    ]
+
+    mock_eval = ai_verifier.ProjectEvaluation(
+        project_name="Proyecto Fallback",
+        success_probability=90.0,
+        infractions=[],
+        summary_notes="Evaluado con modelo secundario.",
+    )
+    mock_create = mocker.patch(
+        "app.ai_verifier.client.chat.completions.create",
+        side_effect=[RuntimeError("503 UNAVAILABLE: high demand"), mock_eval],
+    )
+
+    res = ai_verifier.evaluate_project_with_ai("Puerta 0.90m", "Artículo 4.1.7.")
+    assert res.project_name == "Proyecto Fallback"
+    assert mock_create.call_count == 2
+    assert mock_create.call_args_list[0].kwargs["model"] == "gemini-3.5-flash-lite"
+    assert mock_create.call_args_list[1].kwargs["model"] == "gemini-3.8-flash"
+

@@ -146,3 +146,47 @@ def test_run_rules_empty_blocks(sample_rules):
     assert len(findings) == len(sample_rules)
     for f in findings:
         assert f["status"] in ["FAIL", "UNVERIFIABLE"]
+
+
+def test_load_rules_from_yaml(tmp_path):
+    rules_file = tmp_path / "rules.yaml"
+    rules_file.write_text("rules:\n  - id: R1\n    title: Test\n    type: keyword_any\n", encoding="utf-8")
+    loaded = load_rules(str(rules_file))
+    assert len(loaded) == 1
+    assert loaded[0]["id"] == "R1"
+
+
+def test_run_rules_regex_warning_and_pass(sample_rules):
+    regex_rules = [r for r in sample_rules if r["type"] == "regex"]
+    single = run_rules([create_block(1, "estacionamiento de 15 m2")], regex_rules)
+    assert single[0]["status"] == "WARNING"
+    assert single[0]["confidence"] == 0.75
+
+    multi = run_rules(
+        [create_block(1, "estacionamiento de 15 m2"), create_block(2, "estacionamiento de 20 m2")],
+        regex_rules,
+    )
+    assert multi[0]["status"] == "PASS"
+    assert multi[0]["confidence"] >= 0.80
+
+
+def test_run_rules_door_width_warning(sample_rules):
+    door_rules = [r for r in sample_rules if r["type"] == "door_width"]
+    single = run_rules([create_block(1, "Puerta acceso principal de 90 cm")], door_rules)
+    assert single[0]["status"] == "WARNING"
+    assert single[0]["confidence"] == 0.70
+
+
+def test_parse_float_and_prc_zone_not_found():
+    from app.rules_engine import _parse_float, evaluate_prc_numeric_rules
+
+    assert _parse_float(None) is None
+    assert _parse_float(12) == 12.0
+    assert _parse_float("15,5 m") == 15.5
+    assert _parse_float("sin numeros") is None
+    assert _parse_float(".") is None
+
+    res = evaluate_prc_numeric_rules({}, "Coquimbo", "Coquimbo", zone_code="ZONA_INEXISTENTE_999")
+    assert len(res) == 1
+    assert res[0]["id"] == "PRC_ZONE_NOT_FOUND"
+    assert res[0]["status"] == "UNVERIFIABLE"

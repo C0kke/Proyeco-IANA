@@ -174,4 +174,46 @@ def test_render_html_report_custom_inspected_rules():
     assert "✔ CUMPLE" in html
     assert "Ancho de puerta principal" in html
     assert "Predio rural sin informe" in html
-    assert "65.0%" in html
+    assert "65.0%" in html
+
+
+def test_render_html_report_with_prc_and_status_branches():
+    from app.report import get_status_label, render_html_report
+
+    assert get_status_label({"is_valid": True, "infractions": [], "success_probability": 40.0}) == "Rechazado"
+    assert get_status_label({"is_valid": True, "infractions": [], "success_probability": 70.0}) == "Reformular"
+    assert get_status_label({"is_valid": True, "infractions": [], "success_probability": 90.0}) == "Posible Aprobación"
+
+    result_with_prc = {
+        "project_name": "Torre Costera",
+        "success_probability": 75.0,
+        "commune": "Coquimbo",
+        "region": "Coquimbo",
+        "extracted_metadata": {
+            "zona_prc": "ZU-1",
+            "superficie_terreno": "500",
+            "superficie_construida": "200",
+            "superficie_primer_piso": "450",
+            "altura_maxima": "50",
+        },
+        "infractions": [
+            {
+                "rule_id": "Art. 4.1.4",
+                "description": "Ventilación insuficiente",
+                "severity": "MEDIA",
+                "evidence": "Baño interior",
+                "justification": "Requiere ducto",
+            },
+            {
+                "rule_id": "Art. 2.4.2",
+                "description": "Detalle menor",
+                "severity": "BAJA",
+                "evidence": "Plano",
+                "justification": "Aclarar cota",
+            },
+        ],
+    }
+    html = render_html_report("torre.pdf", result_with_prc)
+    assert "Torre Costera" in html
+    assert "Plan Regulador Comunal" in html
+
