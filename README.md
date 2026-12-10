@@ -1,10 +1,23 @@
 # IANA — Inteligencia Artificial para la Normativa Arquitectónica en Chile
 
-**IANA** es una plataforma tecnológica avanzada diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
+**IANA (`v0.4.2`)** es una plataforma tecnológica diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
 
 ---
 
-## 🏛️ Arquitectura de Verificación Multicapa
+## Stack Tecnológico
+
+| Capa | Tecnologías y Servicios |
+| :--- | :--- |
+| **Interfaz Web (MVP)** | **Streamlit** (`iana_mvp/streamlit_app.py`, `iana_mvp/components/`) |
+| **API REST / Backend** | **FastAPI** + **Uvicorn** (`iana_mvp/app/main.py`) |
+| **IA Multimodal y Validación Estructurada** | **Google Gemini API** (`google-genai`) + **Instructor** + **Pydantic**, con selección configurable por entorno (`GEMINI_MODEL`) y *fallback* automático ante alta demanda o cuota (`GEMINI_FALLBACK_MODELS`) |
+| **Base de Datos, Auth y Storage** | **Supabase** (PostgreSQL con políticas **RLS** en `supabase_schema.sql`, Supabase Auth con JWT y Supabase Storage para expedientes) |
+| **Procesamiento de Planos y Documentos** | **PyMuPDF (`fitz`)** para extracción de bloques de texto y renderizado visual de láminas PDF, **PyYAML**, **Jinja2** (reportes HTML/PDF) |
+| **Testing y Seguridad (SAST)** | **pytest**, **pytest-cov**, **pytest-mock** y **Bandit** (ejecución local y GitHub Actions en `.github/workflows/bandit.yml`) |
+
+---
+
+## Arquitectura de Verificación Multicapa
 
 IANA no depende exclusivamente de un modelo generativo; utiliza una arquitectura híbrida de tres motores complementarios que garantizan exactitud, transparencia y trazabilidad:
 
@@ -35,21 +48,21 @@ IANA no depende exclusivamente de un modelo generativo; utiliza una arquitectura
         +------------------------------------------------------------------------+
 ```
 
-### 1. ⚙️ Ciencia de Datos (Regex / NLP / Bag of Words)
+### 1. Ciencia de Datos (Regex / NLP / Bag of Words)
 * **Función:** Búsqueda sintáctica y análisis determinista en las capas de texto extraídas de los documentos y especificaciones técnicas (ETT).
 * **Casos típicos:** Detección de anchos de vanos en puertas principales ($\ge 0.90\text{ m}$ según Art. 4.1.7 OGUC), resistencia al fuego de elementos divisorios, palabras clave obligatorias en memorias de cálculo.
 
-### 2. ✨ Modelo IANA (IA Multimodal)
+### 2. Modelo IANA (IA Multimodal)
 * **Función:** Comprensión visual y semántica profunda mediante modelos multimodales.
 * **Procesamiento de Planos:** Los planos de arquitectura, emplazamiento, cortes y elevaciones en formato PDF son renderizados en alta resolución a través de **PyMuPDF (`fitz`)**. La IA inspecciona directamente las líneas de dibujo, cotas gráficas, ángulos de rasantes, alturas de fachadas y distanciamientos laterales hacia ejes medianeros.
 
-### 3. 📐 Motor Determinista PRC (Plan Regulador Comunal)
+### 3. Motor Determinista PRC (Plan Regulador Comunal)
 * **Función:** Validación paramétrica matemática directa contra los límites normativos del Plan Regulador Comunal de la comuna y zona territorial asignada (ej. Coquimbo, zona `ZU-4`).
 * **Cálculos automáticos:** Coeficiente de constructibilidad ($\frac{\text{m}^2\text{ construidos}}{\text{m}^2\text{ terreno}}$), coeficiente de ocupación de suelo y altura máxima en metros.
 
 ---
 
-## 📚 Bases Normativas e Inyección Contextual
+## Bases Normativas e Inyección Contextual
 
 ### A. OGUC Nacional (`OGUC_2026.md`)
 * **Indexación Léxico-Semántica:** La OGUC completa de Chile (+1.1 MB) está segmentada por artículos individuales.
@@ -64,7 +77,7 @@ IANA no depende exclusivamente de un modelo generativo; utiliza una arquitectura
 
 ---
 
-## 🔍 Trazabilidad y Auditoría en el Frontend
+## Trazabilidad y Auditoría en el Frontend
 
 Dentro del panel del proyecto, la pestaña **"Auditoría y Trazabilidad Normativa"** provee certidumbre total:
 * **Indicador de Estado:** `✔ CUMPLE` (Aprobado), `✖ NO CUMPLE` (Infracción), `⚠ ALERTA` (Observación / Pendiente).
@@ -75,7 +88,7 @@ Dentro del panel del proyecto, la pestaña **"Auditoría y Trazabilidad Normativ
 
 ---
 
-## 📋 Formularios de Ingreso DOM (MINVU)
+## Formularios de Ingreso DOM (MINVU)
 
 Clasificación automática del trámite municipal correspondiente según las características de la obra:
 * **Formulario 1:** Permiso de Edificación / Obras Menores ($\le 100\text{ m}^2$ o modificaciones interiores).
@@ -88,7 +101,7 @@ Descarga directa en PDF de los formularios oficiales del Ministerio de Vivienda 
 
 ---
 
-## 🚀 Instalación y Puesta en Marcha Local
+## Instalación y Puesta en Marcha Local
 
 ### Prerrequisitos
 * Python 3.11+
@@ -104,21 +117,45 @@ pip install -r iana_mvp/requirements.txt
 ```
 
 ### 2. Variables de Entorno (`iana_mvp/.env`)
-Crear o verificar el archivo `.env` dentro de `iana_mvp/`:
+Copia la plantilla [`iana_mvp/.env.example`](iana_mvp/.env.example) como `iana_mvp/.env` y completa tus credenciales:
 ```env
-GEMINI_API_KEY="tu-api-key-de-gemini"
+# Google Gemini API (Motor de Verificación Multimodal OGUC / PRC)
+GEMINI_API_KEY="tu-api-key-de-google-ai-studio"
+GEMINI_MODEL="gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODELS="gemini-3.8-flash,gemini-2.5-flash-lite"
+
+# Supabase (Autenticación JWT, PostgreSQL con RLS y Storage)
 SUPABASE_URL="https://tu-proyecto.supabase.co"
-SUPABASE_KEY="tu-clave-anon-supabase"
+SUPABASE_PUBLISHABLE_KEY="tu-clave-publishable-o-anon-de-supabase"
+SUPABASE_SECRET_KEY="tu-clave-secret-o-service-role-de-supabase"
 ```
+> **Fallback automático de modelos:** Si el modelo configurado en `GEMINI_MODEL` presenta alta demanda (`503 UNAVAILABLE`), cuota agotada (`429`) o indisponibilidad (`404`), `ai_verifier.py` cambia automáticamente al siguiente modelo definido en `GEMINI_FALLBACK_MODELS`.
 
-### 3. Ejecutar la Aplicación Streamlit
-```bash
+### 3. Ejecutar la Aplicación
+* **Aplicación Web (Streamlit):**
+```powershell
 cd iana_mvp
-streamlit run streamlit_app.py
+..\.venv\Scripts\streamlit.exe run streamlit_app.py
+```
+* **API REST (FastAPI / Uvicorn):**
+```powershell
+cd iana_mvp
+..\.venv\Scripts\uvicorn.exe app.main:app --reload
+```
+* **Prueba rápida en vivo con Gemini + OGUC:**
+```powershell
+cd iana_mvp
+..\.venv\Scripts\python.exe test_gemini_oguc.py
 ```
 
-### 4. Ejecutar la Suite de Pruebas
-```bash
-& "..\.venv\Scripts\pytest.exe"
+### 4. Suite de Pruebas y Escaneo de Seguridad (Bandit)
+* **Pruebas automatizadas con cobertura (`pytest`):**
+```powershell
+cd iana_mvp
+..\.venv\Scripts\pytest.exe --cov=app --cov=components --cov-report=term-missing
 ```
-*(Suite completa de 59 pruebas unitarias automatizadas con 100% de éxito).*
+* **Análisis estático de seguridad (`Bandit`):**
+```powershell
+.\.venv\Scripts\bandit.exe -r iana_mvp --ini .bandit
+```
+*(La evidencia de pruebas automatizadas —98+ tests con 92% de cobertura en `app/`— y el escaneo de Bandit sin vulnerabilidades se encuentran documentados en [`docs/evidencia_calidad_software.md`](docs/evidencia_calidad_software.md)).*
