@@ -314,8 +314,8 @@ def delete_project(project_id: str, jwt_token: str) -> Dict[str, Any]:
             if doc_id:
                 try:
                     client.table("document_analyses").delete().eq("document_id", doc_id).execute()
-                except Exception:
-                    pass
+                except Exception as da_err:
+                    logger.warning(f"No se pudo eliminar análisis previo del documento {doc_id}: {da_err}")
             
             bucket_path = doc.get("bucket_path", "")
             if bucket_path:

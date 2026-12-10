@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 from jinja2 import Template
+
+logger = logging.getLogger(__name__)
 
 HTML_TMPL = Template(
 """
@@ -779,7 +782,8 @@ HTML_TMPL = Template(
   </script>
 </body>
 </html>
-"""
+""",
+    autoescape=True,
 )
 
 PDF_TMPL = Template(
@@ -912,7 +916,8 @@ PDF_TMPL = Template(
   </div>
 </body>
 </html>
-"""
+""",
+    autoescape=True,
 )
 
 
@@ -1035,7 +1040,12 @@ def build_or_extract_inspected_rules(
         try:
             from app.rules_engine import evaluate_prc_numeric_rules
             prc_res = evaluate_prc_numeric_rules(meta, region, commune, zone_code)
-            s_map = {"PASS": "CUMPLE", "FAIL": "NO CUMPLE", "WARNING": "ALERTA", "UNVERIFIABLE": "NO VERIFICABLE"}
+            s_map = {
+                "PASS": "CUMPLE",  # nosec B105 - Etiqueta de estado normativo, no es una contraseña
+                "FAIL": "NO CUMPLE",
+                "WARNING": "ALERTA",
+                "UNVERIFIABLE": "NO VERIFICABLE",
+            }
             for prc in prc_res:
                 st = s_map.get(prc.get("status"), "ALERTA")
                 if st == "CUMPLE":
@@ -1058,8 +1068,8 @@ def build_or_extract_inspected_rules(
                     "impact_label": imp_str,
                     "impact_class": imp_cls
                 })
-        except Exception:
-            pass
+        except Exception as prc_err:
+            logger.warning("Advertencia evaluando reglas PRC en reporte: %s", prc_err)
 
     # Verificaciones Positivas Conformes (PUNTOS A FAVOR)
     inspected_rules.append({
