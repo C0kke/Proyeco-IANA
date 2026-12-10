@@ -293,3 +293,48 @@ def test_model_switch_and_fallback_on_high_demand(mocker, monkeypatch):
     assert mock_create.call_args_list[0].kwargs["model"] == "gemini-3.5-flash-lite"
     assert mock_create.call_args_list[1].kwargs["model"] == "gemini-3.8-flash"
 
+
+def test_evaluate_and_consolidate_document_single_call_rural_neutral(mocker):
+    from app import ai_verifier
+
+    mock_unified = ai_verifier.UnifiedDocumentConsolidation(
+        document_analysis=ai_verifier.DocumentSpecificAnalysis(
+            document_summary="CIP en Zona Rural de Puerto Varas.",
+            is_valid_architectural_doc=True,
+            infractions=[],
+            extracted_metadata=[ai_verifier.MetadataItem(key="zona_prc", value="Zona Rural")],
+        ),
+        consolidated_evaluation=ai_verifier.ConsolidatedProjectEvaluation(
+            consolidated_context="Factores que suman (+): altura 4.68 m conforme. Factores que restan (-): sin observaciones.",
+            is_valid_project_documentation=True,
+            consolidated_infractions=[],
+            success_probability=100.0,
+            extracted_metadata=[ai_verifier.MetadataItem(key="zona_prc", value="Zona Rural")],
+            inspected_rules=[],
+            recommended_dom_form_id="form_2",
+        ),
+    )
+    mock_create = mocker.patch("app.ai_verifier.client.chat.completions.create", return_value=mock_unified)
+
+    res = ai_verifier.evaluate_and_consolidate_document(
+        doc_text="CIP Lote 38 Zona Rural Puerto Varas",
+        doc_type="cip",
+        oguc_text="Artículo 4.1.7. Accesibilidad.",
+        project_metadata={
+            "name": "Casa Alerce Calbuco",
+            "project_type": "private_housing",
+            "region": "Los Lagos",
+            "commune": "Puerto Varas",
+        },
+        existing_context="Proyecto inicializado.",
+        existing_infractions=[],
+    )
+
+    assert mock_create.call_count == 1
+    assert mock_create.call_args.kwargs["max_retries"] == 1
+    assert res.consolidated_evaluation.success_probability == 100.0
+    assert any(
+        r.status == "NO APLICA" and r.detection_method == "Motor Determinista PRC"
+        for r in res.consolidated_evaluation.inspected_rules
+    )
+

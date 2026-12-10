@@ -1168,6 +1168,10 @@ def render_html_report(filename: str, result: Dict[str, Any], project: Optional[
             st_class = "nocumple"
             st_icon = "✖"
             st_category = "NO CUMPLE"
+        elif status == "NO APLICA":
+            st_class = "alerta"
+            st_icon = "—"
+            st_category = "NO APLICA"
         else:
             st_class = "alerta"
             st_icon = "⚠"

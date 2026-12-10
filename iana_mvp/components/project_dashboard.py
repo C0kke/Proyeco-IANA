@@ -18,7 +18,8 @@ from app.db import (
 )
 from app.ai_verifier import (
     evaluate_document_individually,
-    consolidate_project_context
+    consolidate_project_context,
+    evaluate_and_consolidate_document,
 )
 from app.report import render_html_report, render_pdf_report, build_or_extract_inspected_rules
 from knowledge.prc.registry import get_prc_official_links, locate_point_in_prc
@@ -180,6 +181,9 @@ def render_audit_and_traceability_tab(project: dict, docs: list):
             elif status == "NO CUMPLE":
                 status_badge = '<span style="background-color: #7f1d1d; color: #f87171; font-weight: 700; padding: 3px 8px; border-radius: 4px; font-size: 11px;">✖ NO CUMPLE</span>'
                 border_color = "#dc2626"
+            elif status == "NO APLICA":
+                status_badge = '<span style="background-color: #27272a; color: #b0b0bd; font-weight: 700; padding: 3px 8px; border-radius: 4px; font-size: 11px;">— NO APLICA</span>'
+                border_color = "#52525b"
             else:
                 status_badge = '<span style="background-color: #7c2d12; color: #fb923c; font-weight: 700; padding: 3px 8px; border-radius: 4px; font-size: 11px;">⚠ ALERTA</span>'
                 border_color = "#ea580c"
@@ -720,32 +724,26 @@ def render_project_dashboard(oguc_content: str, uploads_dir: str, results_dir: s
                     if not plan_text.strip():
                         raise ValueError("El archivo no contiene texto legible (sin capa de texto OCR o archivo vacío).")
                         
-                    with st.spinner("Realizando análisis..."):
+                    with st.spinner("Analizando documento y consolidando expediente (llamada unificada)..."):
                         meta_dict = p.get("extracted_metadata") if isinstance(p.get("extracted_metadata"), dict) else {}
                         resolved_zone = (
                             meta_dict.get("zona_prc")
                             or meta_dict.get("zona")
                             or (gis_info.get("zone_code") if gis_info else None)
                         )
-                        doc_analysis = evaluate_document_individually(
+                        unified = evaluate_and_consolidate_document(
                             doc_text=plan_text,
                             doc_type=doc_type,
                             oguc_text=oguc_content,
-                            observaciones=p_obs.strip(),
-                            pdf_path=pdf_path,
-                            region=p.get("region", ""),
-                            commune=p.get("commune", ""),
-                            zone_code=resolved_zone
-                        )
-                        
-                    with st.spinner("Consolidando contexto histórico e integrando alertas..."):
-                        consolidated = consolidate_project_context(
                             project_metadata=p,
                             existing_context=p.get("consolidated_context", "Proyecto inicializado."),
                             existing_infractions=p.get("consolidated_infractions") or [],
-                            new_doc_analysis=doc_analysis,
-                            oguc_text=oguc_content
+                            observaciones=p_obs.strip(),
+                            pdf_path=pdf_path,
+                            zone_code=resolved_zone,
                         )
+                        doc_analysis = unified.document_analysis
+                        consolidated = unified.consolidated_evaluation
                         
                     with st.spinner("Guardando documento en el almacenamiento..."):
                         # Todos los tipos de documento se guardan de forma nativa en la DB
