@@ -13,8 +13,71 @@ load_dotenv()
 
 api_key = os.getenv("GEMINI_API_KEY")
 
-#DEFAULT_MODEL = "gemini-2.5-flash"
-DEFAULT_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = os.getenv(
+    "GEMINI_FALLBACK_MODELS",
+    "gemini-3.8-flash,gemini-2.5-flash-lite"
+)
+
+_MODEL_FALLBACK_ERROR_MARKERS = (
+    "503",
+    "429",
+    "404",
+    "unavailable",
+    "resource_exhausted",
+    "overloaded",
+    "high demand",
+    "alta demanda",
+    "rate limit",
+    "quota",
+    "not_found",
+    "not found",
+)
+
+
+def get_model_chain() -> List[str]:
+    """Retorna la lista ordenada y deduplicada de modelos (principal + fallbacks)."""
+    primary = os.getenv("GEMINI_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    raw_fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS)
+    candidates = [primary] + [m.strip() for m in raw_fallbacks.split(",") if m.strip()]
+    ordered: List[str] = []
+    for model_name in candidates:
+        if model_name not in ordered:
+            ordered.append(model_name)
+    return ordered
+
+
+def _is_model_fallback_error(exc: Exception) -> bool:
+    """Determina si el error amerita cambiar automáticamente al siguiente modelo."""
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _MODEL_FALLBACK_ERROR_MARKERS)
+
+
+def _create_structured_completion(response_model: Any, messages: List[Dict[str, Any]]) -> Any:
+    """Ejecuta la llamada a Gemini con switch automático ante alta demanda, cuota o indisponibilidad."""
+    models = get_model_chain()
+    last_exc: Optional[Exception] = None
+    for idx, model_name in enumerate(models):
+        try:
+            return client.chat.completions.create(
+                model=model_name,
+                response_model=response_model,
+                messages=messages,
+            )
+        except Exception as exc:
+            last_exc = exc
+            has_next = idx < len(models) - 1
+            if has_next and _is_model_fallback_error(exc):
+                next_model = models[idx + 1]
+                print(
+                    f"Advertencia: Modelo '{model_name}' no disponible o con alta demanda ({exc}). "
+                    f"Cambiando automáticamente a '{next_model}'..."
+                )
+                continue
+            raise
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("No hay modelos Gemini configurados.")
 
 try:
     genai_client = genai.Client(api_key=api_key) if api_key else genai.Client()
@@ -211,8 +274,7 @@ def evaluate_project_with_ai(plan_text: str, oguc_text: str, observaciones: str 
         "Analiza el proyecto en base a la ley y genera la evaluación en el formato estructurado."
     )
 
-    response: ProjectEvaluation = client.chat.completions.create(
-        model=DEFAULT_MODEL,
+    response: ProjectEvaluation = _create_structured_completion(
         response_model=ProjectEvaluation,
         messages=[{"role": "user", "content": prompt}],
     )
@@ -312,16 +374,14 @@ def evaluate_document_individually(
             print(f"Advertencia al renderizar imágenes del PDF para la IA: {img_err}")
 
     try:
-        response: DocumentSpecificAnalysis = client.chat.completions.create(
-            model=DEFAULT_MODEL,
+        response: DocumentSpecificAnalysis = _create_structured_completion(
             response_model=DocumentSpecificAnalysis,
             messages=[{"role": "user", "content": content_list}],
         )
         return response
     except Exception as api_err:
         print(f"Advertencia: Falló el análisis multimodal con imágenes ({api_err}). Reintentando solo con texto...")
-        response: DocumentSpecificAnalysis = client.chat.completions.create(
-            model=DEFAULT_MODEL,
+        response: DocumentSpecificAnalysis = _create_structured_completion(
             response_model=DocumentSpecificAnalysis,
             messages=[{"role": "user", "content": prompt_text}],
         )
@@ -407,8 +467,7 @@ def consolidate_project_context(
         "10. **Trazabilidad de Inspección Consolidada (inspected_rules):** Unifica y actualiza la lista de verificaciones técnicas del proyecto (tanto conformes 'CUMPLE' como 'NO CUMPLE' y 'ALERTAS'), conservando las fuentes de evidencia y marcando detection_method='Modelo de IA (Gemini Multimodal)'.\n"
     )
 
-    response: ConsolidatedProjectEvaluation = client.chat.completions.create(
-        model=DEFAULT_MODEL,
+    response: ConsolidatedProjectEvaluation = _create_structured_completion(
         response_model=ConsolidatedProjectEvaluation,
         messages=[{"role": "user", "content": prompt}],
     )

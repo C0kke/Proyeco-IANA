@@ -88,3 +88,45 @@ def test_extract_text_blocks_routing_pdf(sample_pdf):
     blocks = extract_text_blocks(sample_pdf)
     assert len(blocks) >= 2
     assert any("ancho libre de puerta" in b.text_norm for b in blocks)
+
+
+def test_extract_docx_blocks_and_routing(monkeypatch):
+    """CASO COMÚN: Extracción de párrafos y tablas desde archivo .docx mediante extract_text_blocks."""
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    fake_doc = SimpleNamespace(
+        paragraphs=[
+            SimpleNamespace(text="   "),
+            SimpleNamespace(text="Especificaciones Técnicas de Arquitectura"),
+        ],
+        tables=[
+            SimpleNamespace(
+                rows=[
+                    SimpleNamespace(
+                        cells=[
+                            SimpleNamespace(text="Recinto"),
+                            SimpleNamespace(text="Recinto"),
+                            SimpleNamespace(text="Superficie"),
+                        ]
+                    ),
+                    SimpleNamespace(
+                        cells=[
+                            SimpleNamespace(text="Estar"),
+                            SimpleNamespace(text="24 m2"),
+                            SimpleNamespace(text=""),
+                        ]
+                    ),
+                ]
+            )
+        ],
+    )
+    fake_docx = ModuleType("docx")
+    fake_docx.Document = lambda path: fake_doc
+    monkeypatch.setitem(sys.modules, "docx", fake_docx)
+
+    blocks = extract_text_blocks("especificaciones.docx")
+    texts = [b.text for b in blocks]
+    assert any("Especificaciones Técnicas" in t for t in texts)
+    assert any("Recinto | Superficie" in t for t in texts)
+    assert any("Estar | 24 m2" in t for t in texts)
