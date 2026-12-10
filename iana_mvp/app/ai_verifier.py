@@ -454,9 +454,11 @@ def consolidate_project_context(
         f"Infracciones reportadas por el nuevo archivo: {new_doc_infractions_str}\n"
         f"Metadatos extraídos de este archivo: {json.dumps(new_doc_meta_dict, ensure_ascii=False)}\n\n"
         "--- INSTRUCCIONES ---\n"
-        "1. **Actualiza el Contexto Acumulado:** Redacta un texto fluido que integre los nuevos detalles (ej: si el nuevo documento es un plano de cortes y antes solo teníamos la ETT).\n"
+        "1. **Actualiza el Contexto Acumulado:** Redacta un resumen ejecutivo claro y conciso que integre los nuevos detalles del expediente. Incluye obligatoriamente un desglose muy resumido y objetivo con:\n"
+        "   - **Factores que suman (+):** qué elementos o requisitos concretos ya fueron validados/subsanados (con cifra o lámina si existe).\n"
+        "   - **Factores que restan (-):** qué incumplimientos, documentos faltantes o exigencias del CIP/OGUC/PRC están reduciendo el porcentaje de aprobación y por qué.\n"
         "2. **Resuelve Infracciones Previas:** Analiza si los nuevos datos o el nuevo plano justifican/sanan alguna alerta anterior. Si es así, elimínala de las infracciones consolidadas.\n"
-        "3. **Agrega Nuevas Infracciones:** Si el nuevo documento contiene nuevas fallas normativas que no estaban documentadas (sea a la OGUC o a la Ordenanza Local comunal), agrégalas a la lista.\n"
+        "3. **Agrega Nuevas Infracciones:** Si el nuevo documento contiene nuevas fallas normativas que no estaban documentadas (sea a la OGUC o a la Ordenanza Local comunal), agrégalas a la lista. **Regla de jurisdicción rural:** Si el CIP o los documentos indican que el predio está en **Zona Rural / Área Rural** (fuera del Límite Urbano), el Plan Regulador Comunal (PRC) urbano **NO aplica** (rige el Art. 55 de la LGUC y la OGUC): NO penalices la viabilidad ni generes infracción por no pertenecer a una zona urbana del PRC.\n"
         "4. **Combina Metadatos:** Unifica los metadatos anteriores con los del nuevo archivo (incluyendo 'zona_prc' si fue identificada).\n"
         "5. **Estima la Viabilidad y Justifica:** Recalcula el porcentaje de éxito (0.0 a 100.0) de aprobación final municipal. Si is_valid_project_documentation es False, la viabilidad debe ser 0.0. "
         "Cualquier penalización que deje la viabilidad por debajo del 95% debe estar estrictamente justificada por infracciones en la lista. Si penalizas la viabilidad porque el proyecto aún está incompleto (ej. solo se ha subido el CIP pero faltan los planos de arquitectura o elevaciones indispensables), debes añadir obligatoriamente alertas correspondientes a la lista de infracciones (ej: rule_id='Expediente Incompleto', description='Falta cargar el plano de arquitectura para verificar coeficiente de constructibilidad y alturas', severity='MEDIA' o 'BAJA'). Si el expediente está completo y no hay infracciones detectadas, la viabilidad debe ser del 100%.\n"
@@ -487,6 +489,7 @@ def consolidate_project_context(
                     "FAIL": "NO CUMPLE",
                     "WARNING": "ALERTA",
                     "UNVERIFIABLE": "NO VERIFICABLE",
+                    "NOT_APPLICABLE": "NO APLICA",
                 }
                 ev_str = str(f.get("evidence", ""))
                 rule_chk = RuleCheck(

@@ -21,6 +21,7 @@ from app.ai_verifier import (
     consolidate_project_context
 )
 from app.report import render_html_report, render_pdf_report, build_or_extract_inspected_rules
+from knowledge.prc.registry import get_prc_official_links, locate_point_in_prc
 from app.dom_forms import determine_dom_form, DOM_FORMS_CATALOG, get_form_pdf_bytes
 from components.dialogs import render_edit_project_modal, confirm_delete_document, render_delete_project_modal
 from app.assets import get_asset_base64
@@ -427,6 +428,71 @@ def display_results(result_data):
         else:
             st.button("Reporte PDF no disponible", disabled=True, use_container_width=True)
 
+def render_prc_reference_section(project: dict) -> Optional[dict]:
+    """
+    Muestra la detección referencial GIS por coordenadas (si la comuna tiene capas GIS)
+    y los enlaces a los documentos oficiales del Plan Regulador Comunal en la web municipal.
+    """
+    region = project.get("region", "")
+    commune = project.get("commune", "")
+    lat = project.get("latitude")
+    lon = project.get("longitude")
+
+    gis_info = locate_point_in_prc(region, commune, lat, lon)
+    official_links = get_prc_official_links(region, commune)
+
+    if gis_info:
+        zone_code = gis_info.get("zone_code")
+        risks = gis_info.get("risks") or []
+        wetlands = gis_info.get("wetlands") or []
+        non_buildable = gis_info.get("non_buildable") or []
+
+        if zone_code:
+            st.info(
+                f"🗺️ **Zonificación GIS referencial ({commune}):** Zona **`{zone_code}`** "
+                f"detectada por coordenadas (`{lat}, {lon}`). "
+                f"*{gis_info.get('note', 'El CIP prevalece legalmente.')}*"
+            )
+        if risks:
+            st.warning(f"⚠️ **Alerta GIS — Área de Riesgo detectada:** {', '.join(risks)}.")
+        if wetlands:
+            st.warning(f"🌿 **Alerta GIS — Humedal Urbano detectado:** {', '.join(wetlands)}.")
+        if non_buildable:
+            st.error(f"🚫 **Alerta GIS — Zona No Edificable detectada:** {', '.join(non_buildable)}.")
+
+    if official_links:
+        from html import escape as html_escape
+        with st.expander(f"Fuentes Oficiales del Plan Regulador Comunal ({commune})", expanded=False):
+            grouped: dict = {}
+            for link in official_links:
+                cat = link.get("category", "Documentos Oficiales")
+                grouped.setdefault(cat, []).append(link)
+
+            html_parts = [
+                '<div class="prc-links-caption">'
+                'Enlaces directos a la documentación oficial publicada por la municipalidad '
+                '(sin almacenar archivos pesados en la plataforma).'
+                '</div>'
+            ]
+            for category, items in grouped.items():
+                html_parts.append(f'<div class="prc-links-category">{html_escape(category)}</div>')
+                html_parts.append('<div class="prc-links-grid">')
+                for item in items:
+                    safe_title = html_escape(str(item.get("title", "")))
+                    safe_url = html_escape(str(item.get("url", "")), quote=True)
+                    html_parts.append(
+                        f'<a class="prc-link-card" href="{safe_url}" target="_blank" rel="noopener noreferrer">'
+                        f'<span>{safe_title}</span>'
+                        f'<span class="prc-link-arrow">↗</span>'
+                        f'</a>'
+                    )
+                html_parts.append('</div>')
+
+            st.markdown("".join(html_parts), unsafe_allow_html=True)
+
+    return gis_info
+
+
 def render_project_dashboard(oguc_content: str, uploads_dir: str, results_dir: str):
     p = st.session_state["active_project"]
     if not p:
@@ -469,6 +535,8 @@ def render_project_dashboard(oguc_content: str, uploads_dir: str, results_dir: s
             render_edit_project_modal()
         if st.button("Eliminar Proyecto", use_container_width=True, key="delete_project_dashboard_btn"):
             render_delete_project_modal(p["id"], p["name"])
+
+    gis_info = render_prc_reference_section(p)
             
     docs = st.session_state["docs_cache"] or []
     uploaded_types = {d["document_type"] for d in docs}
@@ -654,6 +722,11 @@ def render_project_dashboard(oguc_content: str, uploads_dir: str, results_dir: s
                         
                     with st.spinner("Realizando análisis..."):
                         meta_dict = p.get("extracted_metadata") if isinstance(p.get("extracted_metadata"), dict) else {}
+                        resolved_zone = (
+                            meta_dict.get("zona_prc")
+                            or meta_dict.get("zona")
+                            or (gis_info.get("zone_code") if gis_info else None)
+                        )
                         doc_analysis = evaluate_document_individually(
                             doc_text=plan_text,
                             doc_type=doc_type,
@@ -662,7 +735,7 @@ def render_project_dashboard(oguc_content: str, uploads_dir: str, results_dir: s
                             pdf_path=pdf_path,
                             region=p.get("region", ""),
                             commune=p.get("commune", ""),
-                            zone_code=meta_dict.get("zona_prc") or meta_dict.get("zona")
+                            zone_code=resolved_zone
                         )
                         
                     with st.spinner("Consolidando contexto histórico e integrando alertas..."):

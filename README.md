@@ -1,6 +1,6 @@
 # IANA — Inteligencia Artificial para la Normativa Arquitectónica en Chile
 
-**IANA (`v0.4.2`)** es una plataforma tecnológica diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
+**IANA (`v0.5.0`)** es una plataforma tecnológica avanzada diseñada para la pre-revisión, verificación y auditoría normativa de proyectos de edificación, arquitectura y urbanismo en Chile. Automatiza el cotejo contra la **Ordenanza General de Urbanismo y Construcciones (OGUC / LGUC)** y las **Ordenanzas Locales de los Planes Reguladores Comunales (PRC)**.
 
 ---
 
@@ -70,10 +70,9 @@ IANA no depende exclusivamente de un modelo generativo; utiliza una arquitectura
 
 ### B. Planes Reguladores Comunales (`knowledge/prc/`)
 * **Catálogo Estructurado por Región y Comuna:** Base de datos modular de ordenanzas comunales.
-* **Fichas Técnicas Oficiales:** Para comunas registradas (iniciando con la **Actualización del Plan Regulador Comunal de Coquimbo**), el sistema cuenta con las **38 zonas oficiales** (`ZU3` a `ZU17`, `ZP1` a `ZP3`, `ZE1` a `ZE4`, `ZAV`, `ZPI`, etc.) con sus coeficientes, antejardines y usos de suelo permitidos/prohibidos.
-* **Plano Territorial Comunal (`PLAN_REGULADOR_PLANO.pdf`):**
-  * *Estado Actual:* Se extrajeron e indexaron los ejes viales estructurantes, nombres de calles y descripciones de límites.
-  * *Hoja de Ruta (Fase 2 SIG):* Vectorización de capas CAD/GIS a polígonos GeoJSON / PostGIS para asignación satelital automática de la zona al marcar un punto en el mapa interactivo.
+* **Comunas Integradas:**
+  * **Coquimbo (Región de Coquimbo):** Actualización del PRC con **38 zonas oficiales** (`ZU3` a `ZU17`, `ZP1` a `ZP3`, `ZE1` a `ZE4`, `ZAV`, `ZPI`, etc.).
+  * **Puerto Varas (Región de Los Lagos):** Actualización del PRC promulgada el 24 de julio de 2025 (Res. N° 44 / CVE `2668970`) con **21 zonas oficiales** (`ZT1`–`ZT3`, `ZH1`–`ZH5`, `ZC`, `ZCC`, `ZP`, `ZM`, `ZMT`, `ZEM`, `ZES`, `ZE1`–`ZE2`, `ZI`, `ZEC`, `ZPU`, `ZAV`), alcances de Contraloría (`E79174/2025`), **enlaces directos a la documentación oficial municipal** y **detección GIS referencial por coordenadas** (zonificación, áreas de riesgo, humedales urbanos y fajas no edificables).
 
 ---
 

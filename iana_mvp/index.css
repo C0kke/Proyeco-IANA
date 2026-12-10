@@ -501,3 +501,60 @@ div[data-testid="stVerticalBlockBorderWrapper"]:has(button[key*="sidebar_proj_"]
     object-fit: contain;
     border-radius: 8px;
 }
+
+/* === Enlaces Oficiales PRC (Estilo Corporativo IANA) === */
+.prc-links-caption {
+    font-family: var(--font-text);
+    font-size: 12px;
+    color: var(--brand-plata);
+    margin-bottom: 14px;
+}
+
+.prc-links-category {
+    font-family: var(--font-logo);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: var(--brand-dorado);
+    margin: 14px 0 8px 0;
+}
+
+.prc-links-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+a.prc-link-card,
+a.prc-link-card:visited {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    background-color: var(--brand-carbon);
+    border: 1px solid var(--brand-grafito);
+    border-radius: 6px;
+    color: var(--brand-blanco) !important;
+    text-decoration: none !important;
+    font-family: var(--font-text);
+    font-size: 13px;
+    font-weight: 500;
+    transition: border-color 0.18s ease, background-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+
+a.prc-link-card:hover {
+    border-color: var(--brand-dorado);
+    background-color: #222226;
+    color: var(--brand-dorado-hover) !important;
+    transform: translateY(-1px);
+}
+
+a.prc-link-card .prc-link-arrow {
+    color: var(--brand-dorado);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+}
