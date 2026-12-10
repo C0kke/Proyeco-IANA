@@ -200,3 +200,10 @@ def test_puerto_varas_rural_zone_not_applicable():
     assert len(findings) == 1
     assert findings[0]["id"] == "PRC_RURAL_NOT_APPLICABLE"
     assert findings[0]["status"] == "NOT_APPLICABLE"
+
+
+def test_coquimbo_official_links():
+    links = get_prc_official_links("Región de Coquimbo", "Coquimbo")
+    assert len(links) == 6
+    assert any("03_Ordenanza_Local.pdf" in l["url"] for l in links)
+    assert any("plano-regulador-2019" in l["url"] for l in links)
